@@ -1,189 +1,99 @@
-# Banking Transaction API (Spring Boot)
+# Banking Transaction API
 
-Backend-focused project simulating real-world banking operations.
+A RESTful banking backend built with **Java 17, Spring Boot, Spring Security (JWT) and PostgreSQL**.
 
-A production-ready RESTful Banking API built with Java, Spring Boot, and PostgreSQL.
+This is a portfolio project that simulates core banking operations — account creation, deposits, withdrawals and transfers — with a focus on transactional integrity, clean layered architecture and consistent error handling.
 
-This project demonstrates clean backend architecture using layered design, DTO pattern, validation, transaction management, global exception handling, JWT authentication, logging, pagination, and unit testing.
-
----
-
-## Live Demo
-
-This project is a backend-only REST API.  
-The root URL may return `403 Forbidden` because there is no public homepage endpoint.
-
-API Base URL:  
-https://banking-transaction-api-production.up.railway.app
-
-Swagger UI:  
-https://banking-transaction-api-production.up.railway.app/swagger-ui.html
-
-OpenAPI Docs:  
-https://banking-transaction-api-production.up.railway.app/v3/api-docs
-
-> Use Swagger UI to test and interact with the API endpoints.
----
+> **Note:** The previous Railway demo is no longer online. The API can be run locally in a few steps (see [How to Run](#how-to-run)).
 
 ## Features
 
 - Create bank accounts
-- Deposit money into accounts
-- Withdraw money from accounts
-- Transfer money between accounts
-
-- JWT-based authentication and authorization
-- DTO-based request and response structure
-- Input validation with Hibernate Validator
-- Global exception handling
-- Transaction management with @Transactional
-
-- Pagination support (page, size)
+- Deposit, withdraw and transfer money
+- JWT-based authentication (register / login)
+- All money operations run inside `@Transactional` — if any step fails, the whole operation is rolled back
+- Monetary values stored as `BigDecimal` (no floating-point rounding errors)
+- DTO-based request/response models, separated from entities
+- Request validation with Bean Validation
+- Centralized error handling with `@RestControllerAdvice`
+- Paginated account listing
 - Logging with SLF4J
-- Unit testing with JUnit and Mockito
-- Swagger API documentation
+- Unit tests with JUnit 5 and Mockito
+- Interactive API documentation with Swagger / OpenAPI
 
-- Clean layered architecture (Controller → Service → Repository)
-- Cloud deployment using Railway
-- RESTful API design principles
+## Tech Stack
 
----
+| Area | Technology |
+|---|---|
+| Language | Java 17 |
+| Framework | Spring Boot, Spring Web, Spring Data JPA, Hibernate |
+| Security | Spring Security, JWT |
+| Database | PostgreSQL |
+| Docs | Swagger / OpenAPI (springdoc) |
+| Testing | JUnit 5, Mockito |
+| Build | Maven |
 
 ## Architecture
 
-The project follows a layered architecture:
+```
+Controller  →  Service  →  Repository  →  Entity  →  PostgreSQL
+```
 
-Controller → Service → Repository → Entity → Database
+- **Controller:** HTTP endpoints, request/response DTOs
+- **Service:** business rules (balance checks, transfers, duplicate account control)
+- **Repository:** data access with Spring Data JPA
+- **Exception handling:** custom exceptions mapped to meaningful HTTP responses
 
-- Controller Layer: Handles HTTP requests and API endpoints
-- Service Layer: Contains business logic
-- Repository Layer: Handles database operations via Spring Data JPA
-- Entity Layer: Represents database tables
-- DTO Layer: Separates API models from database models
-- Security Layer: Handles JWT authentication and authorization
-- Exception Handling: Centralized error handling using @RestControllerAdvice
-
----
-
-## Project Structure
+### Package Structure
 
 ```
 com.serhat.bankingtransactionapi
-│
-├── config
-│   ├── OpenApiConfig.java
-│   └── SecurityConfig.java
-│
-├── controller
-│   ├── AccountController.java
-│   └── AuthController.java
-│
-├── service
-│   ├── AccountService.java
-│   └── AuthService.java
-│
-├── repository
-│   ├── AccountRepository.java
-│   └── UserRepository.java
-│
-├── entity
-│   ├── Account.java
-│   └── User.java
-│
-├── dto
-│   ├── CreateAccountRequest.java
-│   ├── AccountResponse.java
-│   ├── DepositRequest.java
-│   ├── WithdrawRequest.java
-│   ├── TransferRequest.java
-│   ├── AuthRequest.java
-│   └── AuthResponse.java
-│
-├── exception
-│   ├── AccountNotFoundException.java
-│   ├── DuplicateAccountNumberException.java
-│   ├── InsufficientBalanceException.java
-│   └── GlobalExceptionHandler.java
-│
-└── BankingTransactionApiApplication.java
+├── config        # SecurityConfig, JwtAuthenticationFilter, OpenApiConfig
+├── controller    # AccountController, AuthController
+├── dto           # Request / response models
+├── entity        # Account, User
+├── exception     # Custom exceptions + GlobalExceptionHandler
+├── repository    # AccountRepository, UserRepository
+└── service       # AccountService, AuthService, JwtService
 ```
-
----
-
-## Authentication
-
-This API uses JWT (JSON Web Token) for authentication.
-
-Flow:
-
-1. Register a user
-2. Login to receive a JWT token
-3. Use the token in requests
-
-Header format:
-
-Authorization: Bearer <your_token>
-
----
-
-## Transaction Management
-
-All money operations (deposit, withdraw, transfer) are handled using @Transactional to ensure data consistency.
-
-If any step fails, the entire transaction is rolled back.
-
----
 
 ## API Endpoints
 
 ### Auth
 
-- POST /auth/register → Register user
-- POST /auth/login → Login and receive JWT
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/auth/register` | Register a new user |
+| POST | `/auth/login` | Log in and receive a JWT |
 
-### Accounts
+### Accounts (JWT required)
 
-- GET /accounts → List accounts (paginated)
-- POST /accounts → Create account
-- POST /accounts/deposit → Deposit money
-- POST /accounts/withdraw → Withdraw money
-- POST /accounts/transfer → Transfer money
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/accounts?page=0&size=10` | List accounts (paginated) |
+| POST | `/accounts` | Create an account |
+| POST | `/accounts/deposit` | Deposit money |
+| POST | `/accounts/withdraw` | Withdraw money |
+| POST | `/accounts/transfer` | Transfer money between accounts |
 
----
+Send the token in the `Authorization` header:
 
-## Pagination Example
-
-GET /accounts?page=0&size=10
-
----
-
-## Example Request
-
-POST /accounts
-
-```json
-{
-  "accountNumber": "TR1001",
-  "ownerName": "Serhat",
-  "balance": 5000
-}
+```
+Authorization: Bearer <your_token>
 ```
 
----
+Full request/response schemas are available in Swagger UI.
 
-## Example Response
+## Business Rules
 
-```json
-{
-  "accountNumber": "TR1001",
-  "ownerName": "Serhat",
-  "balance": 5000
-}
-```
+- Account numbers must be unique
+- A withdrawal or transfer cannot exceed the available balance
+- Operations on a non-existent account return an error
+- Deposit, withdraw and transfer are atomic: a transfer either updates both accounts or neither
 
----
+## Error Handling
 
-## Error Response Example
+Errors are returned in a consistent format:
 
 ```json
 {
@@ -194,76 +104,92 @@ POST /accounts
 }
 ```
 
----
+Custom exceptions: `AccountNotFoundException`, `DuplicateAccountNumberException`, `InsufficientBalanceException`.
 
-## Database
+## Testing
 
-- PostgreSQL (Railway managed service)
-- Connection via environment variables:
-  - PGHOST
-  - PGPORT
-  - PGDATABASE
-  - PGUSER
-  - PGPASSWORD
-- Hibernate: ddl-auto=update
+`AccountServiceTest` covers the service layer with JUnit 5 and Mockito:
 
----
+- Account creation (unique and duplicate account number)
+- Deposit increases balance
+- Withdrawal with sufficient and insufficient balance
+- Transfer moves money between two accounts
+- Paginated account listing
 
-## Technologies
+Run the tests:
 
-- Java 17
-- Spring Boot
-- Spring Data JPA
-- Hibernate
-- PostgreSQL
-- Maven
-- Swagger (OpenAPI)
-- JWT (Authentication)
-- SLF4J (Logging)
-- JUnit and Mockito (Testing)
-- Railway (Cloud Deployment)
-
----
+```bash
+./mvnw test
+```
 
 ## How to Run
 
-1. Clone the repository
+### Requirements
 
-```
+- Java 17
+- PostgreSQL
+- Maven (or the included Maven Wrapper)
+
+### 1. Clone the repository
+
+```bash
 git clone https://github.com/SerhatSerce/banking-transaction-api.git
+cd banking-transaction-api
 ```
 
-2. Configure database via environment variables
+### 2. Create the database
 
-3. Run the application
-
+```sql
+CREATE DATABASE banking_db;
 ```
+
+### 3. Configure the connection
+
+The application reads these environment variables and falls back to local defaults:
+
+| Variable | Default |
+|---|---|
+| `PGHOST` | `localhost` |
+| `PGPORT` | `5432` |
+| `PGDATABASE` | `banking_db` |
+| `PGUSER` | `postgres` |
+| `PGPASSWORD` | *(set your own local password)* |
+| `PORT` | `8080` |
+| `JWT_SECRET` | *(required — no default, at least 32 characters)* |
+
+The JWT signing secret is never stored in the repository. Generate a random value and set it as `JWT_SECRET` (in IntelliJ: *Run → Edit Configurations → Environment variables*).
+
+### 4. Start the application
+
+```bash
 ./mvnw spring-boot:run
 ```
 
-4. Open Swagger UI
+On Windows PowerShell:
+
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+### 5. Open Swagger UI
 
 ```
 http://localhost:8080/swagger-ui.html
 ```
 
----
+## Known Limitations & Roadmap
 
-## Learning Outcomes
+This project is under active development. The following improvements are planned to bring it closer to real banking requirements:
 
-- Building REST APIs with Spring Boot
-- Designing layered backend architecture
-- Implementing JWT authentication
-- Managing transactions and data consistency
-- Applying validation and exception handling
-- Writing unit tests with Mockito
-- Using pagination in APIs
-- Logging backend operations
-- Deploying backend applications to cloud
-- Documenting APIs with Swagger
-
----
+- [ ] **Account ownership:** link accounts to users so an authenticated user can only operate on their own accounts (currently any authenticated user can access any account)
+- [ ] **Concurrency control:** pessimistic locking on balance updates to prevent lost updates during simultaneous transfers
+- [ ] **Idempotency keys:** prevent duplicate transfers when a request is retried
+- [ ] **Transaction history / audit log:** record every money movement
+- [ ] **Server-side account creation rules:** generate account numbers on the server and open accounts with a zero balance
+- [ ] **Integration tests** with Testcontainers
+- [ ] **Docker** setup and a **CI/CD** pipeline
 
 ## Author
 
-Serhat
+**Serhat Serçe** — Java Backend Developer
+[GitHub](https://github.com/SerhatSerce) · [LinkedIn](https://linkedin.com/in/serhatserce)
