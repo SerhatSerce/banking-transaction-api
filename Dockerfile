@@ -20,4 +20,7 @@ COPY --from=build /app/target/*.jar app.jar
 USER spring
 
 EXPOSE 8080
+# Keep the JVM inside small free-tier containers (e.g. 512 MB on Render)
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+UseSerialGC -Xss512k"
+
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
