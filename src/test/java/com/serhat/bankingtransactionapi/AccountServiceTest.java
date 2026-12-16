@@ -6,11 +6,14 @@ import com.serhat.bankingtransactionapi.dto.DepositRequest;
 import com.serhat.bankingtransactionapi.dto.TransferRequest;
 import com.serhat.bankingtransactionapi.dto.WithdrawRequest;
 import com.serhat.bankingtransactionapi.entity.Account;
+import com.serhat.bankingtransactionapi.entity.IdempotencyRecord;
 import com.serhat.bankingtransactionapi.entity.User;
 import com.serhat.bankingtransactionapi.exception.AccountAccessDeniedException;
 import com.serhat.bankingtransactionapi.exception.DuplicateAccountNumberException;
+import com.serhat.bankingtransactionapi.exception.DuplicateRequestException;
 import com.serhat.bankingtransactionapi.exception.InsufficientBalanceException;
 import com.serhat.bankingtransactionapi.repository.AccountRepository;
+import com.serhat.bankingtransactionapi.repository.IdempotencyRecordRepository;
 import com.serhat.bankingtransactionapi.repository.UserRepository;
 import com.serhat.bankingtransactionapi.service.AccountService;
 
@@ -20,6 +23,7 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 
@@ -34,12 +38,16 @@ class AccountServiceTest {
 
     private static final String USERNAME = "serhat";
     private static final String OTHER_USERNAME = "ahmet";
+    private static final String IDEMPOTENCY_KEY = "test-key-123";
 
     @Mock
     private AccountRepository accountRepository;
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private IdempotencyRecordRepository idempotencyRecordRepository;
 
     @InjectMocks
     private AccountService accountService;
@@ -167,11 +175,13 @@ class AccountServiceTest {
         when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(fromAccount));
         when(accountRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(toAccount));
 
-        String result = accountService.transfer(request, USERNAME);
+        String result = accountService.transfer(request, USERNAME, IDEMPOTENCY_KEY);
 
         assertEquals("Transfer successful", result);
         assertEquals(BigDecimal.valueOf(600), fromAccount.getBalance());
         assertEquals(BigDecimal.valueOf(900), toAccount.getBalance());
+
+        verify(idempotencyRecordRepository).saveAndFlush(any(IdempotencyRecord.class));
 
         verify(accountRepository).findByIdForUpdate(1L);
         verify(accountRepository).findByIdForUpdate(2L);
@@ -226,7 +236,7 @@ class AccountServiceTest {
         when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(otherUsersAccount));
         when(accountRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(myAccount));
 
-        assertThrows(AccountAccessDeniedException.class, () -> accountService.transfer(request, USERNAME));
+        assertThrows(AccountAccessDeniedException.class, () -> accountService.transfer(request, USERNAME, IDEMPOTENCY_KEY));
 
         assertEquals(BigDecimal.valueOf(1000), otherUsersAccount.getBalance());
         assertEquals(BigDecimal.valueOf(500), myAccount.getBalance());
@@ -240,7 +250,7 @@ class AccountServiceTest {
         request.setToAccountId(1L);
         request.setAmount(BigDecimal.valueOf(100));
 
-        assertThrows(RuntimeException.class, () -> accountService.transfer(request, USERNAME));
+        assertThrows(RuntimeException.class, () -> accountService.transfer(request, USERNAME, IDEMPOTENCY_KEY));
 
         verify(accountRepository, never()).findByIdForUpdate(any());
         verify(accountRepository, never()).save(any(Account.class));
@@ -259,7 +269,7 @@ class AccountServiceTest {
         when(accountRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(fromAccount));
         when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(toAccount));
 
-        accountService.transfer(request, USERNAME);
+        accountService.transfer(request, USERNAME, IDEMPOTENCY_KEY);
 
         InOrder inOrder = inOrder(accountRepository);
         inOrder.verify(accountRepository).findByIdForUpdate(1L);
@@ -267,5 +277,56 @@ class AccountServiceTest {
 
         assertEquals(BigDecimal.valueOf(900), fromAccount.getBalance());
         assertEquals(BigDecimal.valueOf(600), toAccount.getBalance());
+    }
+
+    @Test
+    void transfer_ShouldNotTransferAgain_WhenIdempotencyKeyWasAlreadyUsed() {
+        TransferRequest request = new TransferRequest();
+        request.setFromAccountId(1L);
+        request.setToAccountId(2L);
+        request.setAmount(BigDecimal.valueOf(400));
+
+        IdempotencyRecord previousRecord =
+                new IdempotencyRecord(IDEMPOTENCY_KEY, USERNAME, "Transfer successful");
+
+        when(idempotencyRecordRepository.findByUsernameAndIdempotencyKey(USERNAME, IDEMPOTENCY_KEY))
+                .thenReturn(Optional.of(previousRecord));
+
+        String result = accountService.transfer(request, USERNAME, IDEMPOTENCY_KEY);
+
+        assertEquals("Transfer successful", result);
+
+        verify(accountRepository, never()).findByIdForUpdate(any());
+        verify(accountRepository, never()).save(any(Account.class));
+        verify(idempotencyRecordRepository, never()).saveAndFlush(any(IdempotencyRecord.class));
+    }
+
+    @Test
+    void transfer_ShouldThrowDuplicateRequest_WhenSameKeyArrivesAtTheSameTime() {
+        TransferRequest request = new TransferRequest();
+        request.setFromAccountId(1L);
+        request.setToAccountId(2L);
+        request.setAmount(BigDecimal.valueOf(400));
+
+        when(idempotencyRecordRepository.saveAndFlush(any(IdempotencyRecord.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key"));
+
+        assertThrows(DuplicateRequestException.class,
+                () -> accountService.transfer(request, USERNAME, IDEMPOTENCY_KEY));
+
+        verify(accountRepository, never()).findByIdForUpdate(any());
+        verify(accountRepository, never()).save(any(Account.class));
+    }
+
+    @Test
+    void transfer_ShouldThrowException_WhenIdempotencyKeyIsMissing() {
+        TransferRequest request = new TransferRequest();
+        request.setFromAccountId(1L);
+        request.setToAccountId(2L);
+        request.setAmount(BigDecimal.valueOf(400));
+
+        assertThrows(RuntimeException.class, () -> accountService.transfer(request, USERNAME, " "));
+
+        verify(accountRepository, never()).findByIdForUpdate(any());
     }
 }

@@ -62,7 +62,8 @@ public class AccountController {
     @Operation(summary = "Transfer money between accounts")
     @PostMapping("/transfer")
     public String transfer(@Valid @RequestBody TransferRequest request,
+                           @RequestHeader("Idempotency-Key") String idempotencyKey,
                            Authentication authentication) {
-        return accountService.transfer(request, authentication.getName());
+        return accountService.transfer(request, authentication.getName(), idempotencyKey);
     }
 }

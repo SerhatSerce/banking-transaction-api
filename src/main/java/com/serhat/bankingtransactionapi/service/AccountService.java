@@ -6,15 +6,19 @@ import com.serhat.bankingtransactionapi.dto.DepositRequest;
 import com.serhat.bankingtransactionapi.dto.TransferRequest;
 import com.serhat.bankingtransactionapi.dto.WithdrawRequest;
 import com.serhat.bankingtransactionapi.entity.Account;
+import com.serhat.bankingtransactionapi.entity.IdempotencyRecord;
 import com.serhat.bankingtransactionapi.entity.User;
 import com.serhat.bankingtransactionapi.exception.AccountAccessDeniedException;
 import com.serhat.bankingtransactionapi.exception.AccountNotFoundException;
 import com.serhat.bankingtransactionapi.exception.DuplicateAccountNumberException;
+import com.serhat.bankingtransactionapi.exception.DuplicateRequestException;
 import com.serhat.bankingtransactionapi.exception.InsufficientBalanceException;
 import com.serhat.bankingtransactionapi.repository.AccountRepository;
+import com.serhat.bankingtransactionapi.repository.IdempotencyRecordRepository;
 import com.serhat.bankingtransactionapi.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -22,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 
 @Service
 public class AccountService {
@@ -30,10 +35,14 @@ public class AccountService {
 
     private final AccountRepository accountRepository;
     private final UserRepository userRepository;
+    private final IdempotencyRecordRepository idempotencyRecordRepository;
 
-    public AccountService(AccountRepository accountRepository, UserRepository userRepository) {
+    public AccountService(AccountRepository accountRepository,
+                          UserRepository userRepository,
+                          IdempotencyRecordRepository idempotencyRecordRepository) {
         this.accountRepository = accountRepository;
         this.userRepository = userRepository;
+        this.idempotencyRecordRepository = idempotencyRecordRepository;
     }
 
     public AccountResponse createAccount(CreateAccountRequest request, String username) {
@@ -154,13 +163,36 @@ public class AccountService {
     }
 
     @Transactional
-    public String transfer(TransferRequest request, String username) {
+    public String transfer(TransferRequest request, String username, String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new RuntimeException("Idempotency-Key header is required");
+        }
+
+        // Same key used before by this user -> do not transfer again, return the first response
+        Optional<IdempotencyRecord> existingRecord =
+                idempotencyRecordRepository.findByUsernameAndIdempotencyKey(username, idempotencyKey);
+
+        if (existingRecord.isPresent()) {
+            logger.info("Duplicate transfer request ignored. User: {}, idempotency key: {}", username, idempotencyKey);
+            return existingRecord.get().getResponse();
+        }
+
         Long fromId = request.getFromAccountId();
         Long toId = request.getToAccountId();
 
         if (fromId.equals(toId)) {
             logger.warn("Transfer failed. Sender and receiver are the same account: {}", fromId);
             throw new RuntimeException("Cannot transfer to the same account");
+        }
+
+        // Claim the key before moving any money.
+        // If the same request arrives at the same moment, the unique constraint stops the second one here.
+        IdempotencyRecord idempotencyRecord = new IdempotencyRecord(idempotencyKey, username, "PROCESSING");
+        try {
+            idempotencyRecordRepository.saveAndFlush(idempotencyRecord);
+        } catch (DataIntegrityViolationException e) {
+            logger.warn("Concurrent duplicate transfer request. User: {}, idempotency key: {}", username, idempotencyKey);
+            throw new DuplicateRequestException("A request with this Idempotency-Key is already being processed");
         }
 
         // Lock both accounts in ascending id order to prevent deadlocks
@@ -199,13 +231,17 @@ public class AccountService {
         accountRepository.save(fromAccount);
         accountRepository.save(toAccount);
 
-        logger.info("Transfer successful. From account id: {}, to account id: {}, amount: {}",
+        String response = "Transfer successful";
+        idempotencyRecord.setResponse(response);
+
+        logger.info("Transfer successful. From account id: {}, to account id: {}, amount: {}, idempotency key: {}",
                 fromAccount.getId(),
                 toAccount.getId(),
-                request.getAmount()
+                request.getAmount(),
+                idempotencyKey
         );
 
-        return "Transfer successful";
+        return response;
     }
 
     private Account lockSenderAccount(Long id) {
