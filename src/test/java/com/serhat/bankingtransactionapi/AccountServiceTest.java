@@ -16,6 +16,7 @@ import com.serhat.bankingtransactionapi.service.AccountService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
@@ -107,14 +108,14 @@ class AccountServiceTest {
 
         Account account = accountOwnedBy(USERNAME, BigDecimal.valueOf(1000));
 
-        when(accountRepository.findById(1L)).thenReturn(Optional.of(account));
+        when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(account));
         when(accountRepository.save(any(Account.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         AccountResponse response = accountService.deposit(request, USERNAME);
 
         assertEquals(BigDecimal.valueOf(1500), response.getBalance());
 
-        verify(accountRepository).findById(1L);
+        verify(accountRepository).findByIdForUpdate(1L);
         verify(accountRepository).save(account);
     }
 
@@ -126,14 +127,14 @@ class AccountServiceTest {
 
         Account account = accountOwnedBy(USERNAME, BigDecimal.valueOf(1000));
 
-        when(accountRepository.findById(1L)).thenReturn(Optional.of(account));
+        when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(account));
         when(accountRepository.save(any(Account.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         AccountResponse response = accountService.withdraw(request, USERNAME);
 
         assertEquals(BigDecimal.valueOf(700), response.getBalance());
 
-        verify(accountRepository).findById(1L);
+        verify(accountRepository).findByIdForUpdate(1L);
         verify(accountRepository).save(account);
     }
 
@@ -145,11 +146,11 @@ class AccountServiceTest {
 
         Account account = accountOwnedBy(USERNAME, BigDecimal.valueOf(1000));
 
-        when(accountRepository.findById(1L)).thenReturn(Optional.of(account));
+        when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(account));
 
         assertThrows(InsufficientBalanceException.class, () -> accountService.withdraw(request, USERNAME));
 
-        verify(accountRepository).findById(1L);
+        verify(accountRepository).findByIdForUpdate(1L);
         verify(accountRepository, never()).save(any(Account.class));
     }
 
@@ -163,8 +164,8 @@ class AccountServiceTest {
         Account fromAccount = accountOwnedBy(USERNAME, BigDecimal.valueOf(1000));
         Account toAccount = accountOwnedBy(OTHER_USERNAME, BigDecimal.valueOf(500));
 
-        when(accountRepository.findById(1L)).thenReturn(Optional.of(fromAccount));
-        when(accountRepository.findById(2L)).thenReturn(Optional.of(toAccount));
+        when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(fromAccount));
+        when(accountRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(toAccount));
 
         String result = accountService.transfer(request, USERNAME);
 
@@ -172,8 +173,8 @@ class AccountServiceTest {
         assertEquals(BigDecimal.valueOf(600), fromAccount.getBalance());
         assertEquals(BigDecimal.valueOf(900), toAccount.getBalance());
 
-        verify(accountRepository).findById(1L);
-        verify(accountRepository).findById(2L);
+        verify(accountRepository).findByIdForUpdate(1L);
+        verify(accountRepository).findByIdForUpdate(2L);
         verify(accountRepository).save(fromAccount);
         verify(accountRepository).save(toAccount);
     }
@@ -204,7 +205,7 @@ class AccountServiceTest {
 
         Account otherUsersAccount = accountOwnedBy(OTHER_USERNAME, BigDecimal.valueOf(1000));
 
-        when(accountRepository.findById(1L)).thenReturn(Optional.of(otherUsersAccount));
+        when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(otherUsersAccount));
 
         assertThrows(AccountAccessDeniedException.class, () -> accountService.withdraw(request, USERNAME));
 
@@ -222,13 +223,49 @@ class AccountServiceTest {
         Account otherUsersAccount = accountOwnedBy(OTHER_USERNAME, BigDecimal.valueOf(1000));
         Account myAccount = accountOwnedBy(USERNAME, BigDecimal.valueOf(500));
 
-        when(accountRepository.findById(1L)).thenReturn(Optional.of(otherUsersAccount));
-        when(accountRepository.findById(2L)).thenReturn(Optional.of(myAccount));
+        when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(otherUsersAccount));
+        when(accountRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(myAccount));
 
         assertThrows(AccountAccessDeniedException.class, () -> accountService.transfer(request, USERNAME));
 
         assertEquals(BigDecimal.valueOf(1000), otherUsersAccount.getBalance());
         assertEquals(BigDecimal.valueOf(500), myAccount.getBalance());
         verify(accountRepository, never()).save(any(Account.class));
+    }
+
+    @Test
+    void transfer_ShouldThrowException_WhenSenderAndReceiverAreSameAccount() {
+        TransferRequest request = new TransferRequest();
+        request.setFromAccountId(1L);
+        request.setToAccountId(1L);
+        request.setAmount(BigDecimal.valueOf(100));
+
+        assertThrows(RuntimeException.class, () -> accountService.transfer(request, USERNAME));
+
+        verify(accountRepository, never()).findByIdForUpdate(any());
+        verify(accountRepository, never()).save(any(Account.class));
+    }
+
+    @Test
+    void transfer_ShouldLockAccountsInAscendingIdOrder_ToPreventDeadlock() {
+        TransferRequest request = new TransferRequest();
+        request.setFromAccountId(2L);
+        request.setToAccountId(1L);
+        request.setAmount(BigDecimal.valueOf(100));
+
+        Account fromAccount = accountOwnedBy(USERNAME, BigDecimal.valueOf(1000));
+        Account toAccount = accountOwnedBy(OTHER_USERNAME, BigDecimal.valueOf(500));
+
+        when(accountRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(fromAccount));
+        when(accountRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(toAccount));
+
+        accountService.transfer(request, USERNAME);
+
+        InOrder inOrder = inOrder(accountRepository);
+        inOrder.verify(accountRepository).findByIdForUpdate(1L);
+        inOrder.verify(accountRepository).findByIdForUpdate(2L);
+
+        assertEquals(BigDecimal.valueOf(900), fromAccount.getBalance());
+        assertEquals(BigDecimal.valueOf(600), toAccount.getBalance());
     }
 }
