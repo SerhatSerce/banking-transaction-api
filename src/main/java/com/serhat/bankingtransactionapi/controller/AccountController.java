@@ -9,6 +9,7 @@ import com.serhat.bankingtransactionapi.service.AccountService;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -23,40 +24,45 @@ public class AccountController {
 
     @Operation(summary = "Create a new bank account")
     @PostMapping
-    public AccountResponse createAccount(@Valid @RequestBody CreateAccountRequest request) {
-        return accountService.createAccount(request);
+    public AccountResponse createAccount(@Valid @RequestBody CreateAccountRequest request,
+                                         Authentication authentication) {
+        return accountService.createAccount(request, authentication.getName());
     }
 
-    @Operation(summary = "Get all accounts with pagination")
+    @Operation(summary = "Get the logged-in user's accounts with pagination")
     @GetMapping
-    public Page<AccountResponse> getAllAccounts(
+    public Page<AccountResponse> getMyAccounts(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size
+            @RequestParam(defaultValue = "10") int size,
+            Authentication authentication
     ) {
-        return accountService.getAllAccounts(page, size);
+        return accountService.getMyAccounts(page, size, authentication.getName());
     }
 
     @Operation(summary = "Get account by id")
     @GetMapping("/{id}")
-    public AccountResponse getAccountById(@PathVariable Long id) {
-        return accountService.getAccountById(id);
+    public AccountResponse getAccountById(@PathVariable Long id, Authentication authentication) {
+        return accountService.getAccountById(id, authentication.getName());
     }
 
     @Operation(summary = "Deposit money into account")
     @PostMapping("/deposit")
-    public AccountResponse deposit(@Valid @RequestBody DepositRequest request) {
-        return accountService.deposit(request);
+    public AccountResponse deposit(@Valid @RequestBody DepositRequest request,
+                                   Authentication authentication) {
+        return accountService.deposit(request, authentication.getName());
     }
 
     @Operation(summary = "Withdraw money from account")
     @PostMapping("/withdraw")
-    public AccountResponse withdraw(@Valid @RequestBody WithdrawRequest request) {
-        return accountService.withdraw(request);
+    public AccountResponse withdraw(@Valid @RequestBody WithdrawRequest request,
+                                    Authentication authentication) {
+        return accountService.withdraw(request, authentication.getName());
     }
 
     @Operation(summary = "Transfer money between accounts")
     @PostMapping("/transfer")
-    public String transfer(@Valid @RequestBody TransferRequest request) {
-        return accountService.transfer(request);
+    public String transfer(@Valid @RequestBody TransferRequest request,
+                           Authentication authentication) {
+        return accountService.transfer(request, authentication.getName());
     }
 }

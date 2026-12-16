@@ -6,10 +6,13 @@ import com.serhat.bankingtransactionapi.dto.DepositRequest;
 import com.serhat.bankingtransactionapi.dto.TransferRequest;
 import com.serhat.bankingtransactionapi.dto.WithdrawRequest;
 import com.serhat.bankingtransactionapi.entity.Account;
+import com.serhat.bankingtransactionapi.entity.User;
+import com.serhat.bankingtransactionapi.exception.AccountAccessDeniedException;
 import com.serhat.bankingtransactionapi.exception.AccountNotFoundException;
 import com.serhat.bankingtransactionapi.exception.DuplicateAccountNumberException;
 import com.serhat.bankingtransactionapi.exception.InsufficientBalanceException;
 import com.serhat.bankingtransactionapi.repository.AccountRepository;
+import com.serhat.bankingtransactionapi.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -26,12 +29,14 @@ public class AccountService {
     private static final Logger logger = LoggerFactory.getLogger(AccountService.class);
 
     private final AccountRepository accountRepository;
+    private final UserRepository userRepository;
 
-    public AccountService(AccountRepository accountRepository) {
+    public AccountService(AccountRepository accountRepository, UserRepository userRepository) {
         this.accountRepository = accountRepository;
+        this.userRepository = userRepository;
     }
 
-    public AccountResponse createAccount(CreateAccountRequest request) {
+    public AccountResponse createAccount(CreateAccountRequest request, String username) {
         if (accountRepository.findByAccountNumber(request.getAccountNumber()).isPresent()) {
             logger.warn("Account creation failed. Duplicate account number: {}", request.getAccountNumber());
 
@@ -40,48 +45,59 @@ public class AccountService {
             );
         }
 
+        User owner = userRepository.findByUsername(username)
+                .orElseThrow(() -> new RuntimeException("User not found: " + username));
+
         Account account = new Account();
+        account.setOwner(owner);
         account.setAccountNumber(request.getAccountNumber());
         account.setOwnerName(request.getOwnerName());
         account.setBalance(request.getBalance());
 
         Account savedAccount = accountRepository.save(account);
 
-        logger.info("Account created successfully. Account id: {}, account number: {}",
+        logger.info("Account created successfully. Account id: {}, account number: {}, owner: {}",
                 savedAccount.getId(),
-                savedAccount.getAccountNumber()
+                savedAccount.getAccountNumber(),
+                username
         );
 
         return toResponse(savedAccount);
     }
 
-    public Page<AccountResponse> getAllAccounts(int page, int size) {
+    public Page<AccountResponse> getMyAccounts(int page, int size, String username) {
         Pageable pageable = PageRequest.of(page, size);
 
-        logger.info("Fetching accounts. Page: {}, size: {}", page, size);
+        logger.info("Fetching accounts of user: {}. Page: {}, size: {}", username, page, size);
 
-        return accountRepository.findAll(pageable)
+        return accountRepository.findAllByOwnerUsername(username, pageable)
                 .map(this::toResponse);
     }
 
-    public AccountResponse getAccountById(Long id) {
+    @Transactional(readOnly = true)
+    public AccountResponse getAccountById(Long id, String username) {
         Account account = accountRepository.findById(id)
                 .orElseThrow(() -> {
                     logger.warn("Account lookup failed. Account id not found: {}", id);
                     return new AccountNotFoundException("Account not found with id: " + id);
                 });
 
+        checkOwnership(account, username);
+
         logger.info("Account fetched successfully. Account id: {}", id);
 
         return toResponse(account);
     }
 
-    public AccountResponse deposit(DepositRequest request) {
+    @Transactional
+    public AccountResponse deposit(DepositRequest request, String username) {
         Account account = accountRepository.findById(request.getAccountId())
                 .orElseThrow(() -> {
                     logger.warn("Deposit failed. Account id not found: {}", request.getAccountId());
                     return new AccountNotFoundException("Account not found with id: " + request.getAccountId());
                 });
+
+        checkOwnership(account, username);
 
         if (request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             logger.warn("Deposit failed. Invalid amount: {}", request.getAmount());
@@ -100,12 +116,15 @@ public class AccountService {
         return toResponse(savedAccount);
     }
 
-    public AccountResponse withdraw(WithdrawRequest request) {
+    @Transactional
+    public AccountResponse withdraw(WithdrawRequest request, String username) {
         Account account = accountRepository.findById(request.getAccountId())
                 .orElseThrow(() -> {
                     logger.warn("Withdraw failed. Account id not found: {}", request.getAccountId());
                     return new AccountNotFoundException("Account not found with id: " + request.getAccountId());
                 });
+
+        checkOwnership(account, username);
 
         if (request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             logger.warn("Withdraw failed. Invalid amount: {}", request.getAmount());
@@ -135,12 +154,15 @@ public class AccountService {
     }
 
     @Transactional
-    public String transfer(TransferRequest request) {
+    public String transfer(TransferRequest request, String username) {
         Account fromAccount = accountRepository.findById(request.getFromAccountId())
                 .orElseThrow(() -> {
                     logger.warn("Transfer failed. Sender account id not found: {}", request.getFromAccountId());
                     return new AccountNotFoundException("Sender account not found with id: " + request.getFromAccountId());
                 });
+
+        // Only the sender account must belong to the user; money can be sent to anyone's account
+        checkOwnership(fromAccount, username);
 
         Account toAccount = accountRepository.findById(request.getToAccountId())
                 .orElseThrow(() -> {
@@ -176,6 +198,15 @@ public class AccountService {
         );
 
         return "Transfer successful";
+    }
+
+    private void checkOwnership(Account account, String username) {
+        User owner = account.getOwner();
+
+        if (owner == null || !owner.getUsername().equals(username)) {
+            logger.warn("Access denied. User: {} tried to access account id: {}", username, account.getId());
+            throw new AccountAccessDeniedException("You are not allowed to access this account");
+        }
     }
 
     private AccountResponse toResponse(Account account) {
