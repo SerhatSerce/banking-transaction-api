@@ -1,5 +1,7 @@
 # Banking Transaction API
 
+![CI](https://github.com/SerhatSerce/banking-transaction-api/actions/workflows/ci.yml/badge.svg)
+
 A RESTful banking backend built with **Java 17, Spring Boot, Spring Security (JWT) and PostgreSQL**.
 
 This is a portfolio project that simulates core banking operations — account creation, deposits, withdrawals and transfers — with a focus on transactional integrity, clean layered architecture and consistent error handling.
@@ -23,6 +25,9 @@ This is a portfolio project that simulates core banking operations — account c
 - Paginated account listing
 - Logging with SLF4J
 - Unit tests with JUnit 5 and Mockito
+- Integration tests on a real PostgreSQL with Testcontainers (concurrency, idempotency, deadlocks)
+- Docker image (multi-stage, non-root) and `docker compose` setup (app + PostgreSQL)
+- CI pipeline with GitHub Actions: every push and pull request runs all tests and builds the Docker image
 - Interactive API documentation with Swagger / OpenAPI
 
 ## Tech Stack
@@ -34,8 +39,9 @@ This is a portfolio project that simulates core banking operations — account c
 | Security | Spring Security, JWT |
 | Database | PostgreSQL |
 | Docs | Swagger / OpenAPI (springdoc) |
-| Testing | JUnit 5, Mockito |
+| Testing | JUnit 5, Mockito, Testcontainers |
 | Build | Maven |
+| DevOps | Docker, Docker Compose, GitHub Actions |
 
 ## Architecture
 
@@ -137,13 +143,36 @@ Custom exceptions: `AccountNotFoundException` (404), `AccountAccessDeniedExcepti
 - Audit records written for deposit, withdraw and both sides of a transfer (verified with `ArgumentCaptor`)
 - Transaction history visible only to the account owner
 
-Run the tests:
+`AccountConcurrencyIntegrationTest` runs against a real PostgreSQL started by Testcontainers and fires 10 requests at the same moment:
+
+- 10 concurrent withdrawals of 200 from a 1000 balance → exactly 5 succeed, the balance never goes negative
+- 10 concurrent transfers with the same `Idempotency-Key` → money moves exactly once
+- Concurrent transfers in opposite directions (A→B and B→A) → no deadlock, total money preserved
+
+Run the tests (integration tests need Docker running):
 
 ```bash
 ./mvnw test
 ```
 
 ## How to Run
+
+### Option A: Docker (recommended)
+
+Requirements: Docker Desktop.
+
+```bash
+git clone https://github.com/SerhatSerce/banking-transaction-api.git
+cd banking-transaction-api
+cp .env.example .env        # then edit .env and set JWT_SECRET and POSTGRES_PASSWORD
+docker compose up --build
+```
+
+Swagger UI: `http://localhost:8080/swagger-ui.html`
+
+Stop with `docker compose down`.
+
+### Option B: Run locally
 
 ### Requirements
 
@@ -207,8 +236,9 @@ This project is under active development. The following improvements are planned
 - [x] **Idempotency keys:** prevent duplicate transfers when a request is retried
 - [x] **Transaction history / audit log:** record every money movement
 - [ ] **Server-side account creation rules:** generate account numbers on the server and open accounts with a zero balance
-- [ ] **Integration tests** with Testcontainers
-- [ ] **Docker** setup and a **CI/CD** pipeline
+- [x] **Integration tests** with Testcontainers
+- [x] **Docker** setup and a **CI** pipeline (GitHub Actions)
+- [ ] **Deployment** to a free cloud VM
 
 ## Author
 
