@@ -6,7 +6,13 @@ A RESTful banking backend built with **Java 17, Spring Boot, Spring Security (JW
 
 This is a portfolio project that simulates core banking operations — account creation, deposits, withdrawals and transfers — with a focus on transactional integrity, clean layered architecture and consistent error handling.
 
-> **Note:** The previous Railway demo is no longer online. The API can be run locally in a few steps (see [How to Run](#how-to-run)).
+## 🚀 Live Demo
+
+**Swagger UI:** https://banking-transaction-api-39t4.onrender.com/swagger-ui/index.html
+
+> The demo runs on a free plan and sleeps after 15 minutes of inactivity. **The first request may take up to ~1 minute** while it wakes up; after that it responds normally.
+>
+> Try it: `POST /auth/register` → `POST /auth/login` → copy the token → click **Authorize** → create accounts, deposit, withdraw, transfer (with an `Idempotency-Key` header) and view `GET /accounts/{id}/transactions`.
 
 ## Features
 
@@ -42,6 +48,7 @@ This is a portfolio project that simulates core banking operations — account c
 | Testing | JUnit 5, Mockito, Testcontainers |
 | Build | Maven |
 | DevOps | Docker, Docker Compose, GitHub Actions |
+| Hosting | Render (app, Docker), Neon (managed PostgreSQL) |
 
 ## Architecture
 
@@ -238,7 +245,7 @@ This project is under active development. The following improvements are planned
 - [ ] **Server-side account creation rules:** generate account numbers on the server and open accounts with a zero balance
 - [x] **Integration tests** with Testcontainers
 - [x] **Docker** setup and a **CI** pipeline (GitHub Actions)
-- [ ] **Deployment** to a free cloud VM
+- [x] **Deployment:** live on Render (Docker) with a Neon PostgreSQL database; auto-deploys on every merge to `main`
 
 ## Author
 
