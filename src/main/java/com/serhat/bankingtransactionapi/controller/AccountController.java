@@ -3,6 +3,7 @@ package com.serhat.bankingtransactionapi.controller;
 import com.serhat.bankingtransactionapi.dto.AccountResponse;
 import com.serhat.bankingtransactionapi.dto.CreateAccountRequest;
 import com.serhat.bankingtransactionapi.dto.DepositRequest;
+import com.serhat.bankingtransactionapi.dto.TransactionResponse;
 import com.serhat.bankingtransactionapi.dto.TransferRequest;
 import com.serhat.bankingtransactionapi.dto.WithdrawRequest;
 import com.serhat.bankingtransactionapi.service.AccountService;
@@ -43,6 +44,17 @@ public class AccountController {
     @GetMapping("/{id}")
     public AccountResponse getAccountById(@PathVariable Long id, Authentication authentication) {
         return accountService.getAccountById(id, authentication.getName());
+    }
+
+    @Operation(summary = "Get transaction history of an account (newest first)")
+    @GetMapping("/{id}/transactions")
+    public Page<TransactionResponse> getTransactions(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            Authentication authentication
+    ) {
+        return accountService.getTransactions(id, page, size, authentication.getName());
     }
 
     @Operation(summary = "Deposit money into account")

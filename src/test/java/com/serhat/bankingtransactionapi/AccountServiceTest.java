@@ -6,19 +6,23 @@ import com.serhat.bankingtransactionapi.dto.DepositRequest;
 import com.serhat.bankingtransactionapi.dto.TransferRequest;
 import com.serhat.bankingtransactionapi.dto.WithdrawRequest;
 import com.serhat.bankingtransactionapi.entity.Account;
+import com.serhat.bankingtransactionapi.entity.AccountTransaction;
 import com.serhat.bankingtransactionapi.entity.IdempotencyRecord;
+import com.serhat.bankingtransactionapi.entity.TransactionType;
 import com.serhat.bankingtransactionapi.entity.User;
 import com.serhat.bankingtransactionapi.exception.AccountAccessDeniedException;
 import com.serhat.bankingtransactionapi.exception.DuplicateAccountNumberException;
 import com.serhat.bankingtransactionapi.exception.DuplicateRequestException;
 import com.serhat.bankingtransactionapi.exception.InsufficientBalanceException;
 import com.serhat.bankingtransactionapi.repository.AccountRepository;
+import com.serhat.bankingtransactionapi.repository.AccountTransactionRepository;
 import com.serhat.bankingtransactionapi.repository.IdempotencyRecordRepository;
 import com.serhat.bankingtransactionapi.repository.UserRepository;
 import com.serhat.bankingtransactionapi.service.AccountService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -48,6 +52,9 @@ class AccountServiceTest {
 
     @Mock
     private IdempotencyRecordRepository idempotencyRecordRepository;
+
+    @Mock
+    private AccountTransactionRepository accountTransactionRepository;
 
     @InjectMocks
     private AccountService accountService;
@@ -125,6 +132,13 @@ class AccountServiceTest {
 
         verify(accountRepository).findByIdForUpdate(1L);
         verify(accountRepository).save(account);
+
+        ArgumentCaptor<AccountTransaction> captor = ArgumentCaptor.forClass(AccountTransaction.class);
+        verify(accountTransactionRepository).save(captor.capture());
+        assertEquals(TransactionType.DEPOSIT, captor.getValue().getType());
+        assertEquals(BigDecimal.valueOf(500), captor.getValue().getAmount());
+        assertEquals(BigDecimal.valueOf(1500), captor.getValue().getBalanceAfter());
+        assertEquals(USERNAME, captor.getValue().getPerformedBy());
     }
 
     @Test
@@ -144,6 +158,11 @@ class AccountServiceTest {
 
         verify(accountRepository).findByIdForUpdate(1L);
         verify(accountRepository).save(account);
+
+        ArgumentCaptor<AccountTransaction> captor = ArgumentCaptor.forClass(AccountTransaction.class);
+        verify(accountTransactionRepository).save(captor.capture());
+        assertEquals(TransactionType.WITHDRAW, captor.getValue().getType());
+        assertEquals(BigDecimal.valueOf(700), captor.getValue().getBalanceAfter());
     }
 
     @Test
@@ -160,6 +179,7 @@ class AccountServiceTest {
 
         verify(accountRepository).findByIdForUpdate(1L);
         verify(accountRepository, never()).save(any(Account.class));
+        verify(accountTransactionRepository, never()).save(any(AccountTransaction.class));
     }
 
     @Test
@@ -182,6 +202,19 @@ class AccountServiceTest {
         assertEquals(BigDecimal.valueOf(900), toAccount.getBalance());
 
         verify(idempotencyRecordRepository).saveAndFlush(any(IdempotencyRecord.class));
+
+        ArgumentCaptor<AccountTransaction> captor = ArgumentCaptor.forClass(AccountTransaction.class);
+        verify(accountTransactionRepository, times(2)).save(captor.capture());
+
+        AccountTransaction outRecord = captor.getAllValues().get(0);
+        AccountTransaction inRecord = captor.getAllValues().get(1);
+
+        assertEquals(TransactionType.TRANSFER_OUT, outRecord.getType());
+        assertEquals(BigDecimal.valueOf(600), outRecord.getBalanceAfter());
+        assertEquals(IDEMPOTENCY_KEY, outRecord.getIdempotencyKey());
+
+        assertEquals(TransactionType.TRANSFER_IN, inRecord.getType());
+        assertEquals(BigDecimal.valueOf(900), inRecord.getBalanceAfter());
 
         verify(accountRepository).findByIdForUpdate(1L);
         verify(accountRepository).findByIdForUpdate(2L);
@@ -328,5 +361,36 @@ class AccountServiceTest {
         assertThrows(RuntimeException.class, () -> accountService.transfer(request, USERNAME, " "));
 
         verify(accountRepository, never()).findByIdForUpdate(any());
+    }
+
+    @Test
+    void getTransactions_ShouldReturnHistory_WhenAccountBelongsToUser() {
+        Account account = accountOwnedBy(USERNAME, BigDecimal.valueOf(1500));
+        AccountTransaction deposit = new AccountTransaction(
+                account, TransactionType.DEPOSIT, BigDecimal.valueOf(500), BigDecimal.valueOf(1500),
+                null, USERNAME, null
+        );
+
+        when(accountRepository.findById(1L)).thenReturn(Optional.of(account));
+        when(accountTransactionRepository.findAllByAccountIdOrderByIdDesc(eq(1L), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(deposit)));
+
+        var response = accountService.getTransactions(1L, 0, 20, USERNAME);
+
+        assertEquals(1, response.getTotalElements());
+        assertEquals(TransactionType.DEPOSIT, response.getContent().get(0).getType());
+        assertEquals(BigDecimal.valueOf(1500), response.getContent().get(0).getBalanceAfter());
+    }
+
+    @Test
+    void getTransactions_ShouldThrowAccessDenied_WhenAccountBelongsToAnotherUser() {
+        Account otherUsersAccount = accountOwnedBy(OTHER_USERNAME, BigDecimal.valueOf(1000));
+
+        when(accountRepository.findById(1L)).thenReturn(Optional.of(otherUsersAccount));
+
+        assertThrows(AccountAccessDeniedException.class,
+                () -> accountService.getTransactions(1L, 0, 20, USERNAME));
+
+        verify(accountTransactionRepository, never()).findAllByAccountIdOrderByIdDesc(any(), any(Pageable.class));
     }
 }

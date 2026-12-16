@@ -3,10 +3,13 @@ package com.serhat.bankingtransactionapi.service;
 import com.serhat.bankingtransactionapi.dto.AccountResponse;
 import com.serhat.bankingtransactionapi.dto.CreateAccountRequest;
 import com.serhat.bankingtransactionapi.dto.DepositRequest;
+import com.serhat.bankingtransactionapi.dto.TransactionResponse;
 import com.serhat.bankingtransactionapi.dto.TransferRequest;
 import com.serhat.bankingtransactionapi.dto.WithdrawRequest;
 import com.serhat.bankingtransactionapi.entity.Account;
+import com.serhat.bankingtransactionapi.entity.AccountTransaction;
 import com.serhat.bankingtransactionapi.entity.IdempotencyRecord;
+import com.serhat.bankingtransactionapi.entity.TransactionType;
 import com.serhat.bankingtransactionapi.entity.User;
 import com.serhat.bankingtransactionapi.exception.AccountAccessDeniedException;
 import com.serhat.bankingtransactionapi.exception.AccountNotFoundException;
@@ -14,6 +17,7 @@ import com.serhat.bankingtransactionapi.exception.DuplicateAccountNumberExceptio
 import com.serhat.bankingtransactionapi.exception.DuplicateRequestException;
 import com.serhat.bankingtransactionapi.exception.InsufficientBalanceException;
 import com.serhat.bankingtransactionapi.repository.AccountRepository;
+import com.serhat.bankingtransactionapi.repository.AccountTransactionRepository;
 import com.serhat.bankingtransactionapi.repository.IdempotencyRecordRepository;
 import com.serhat.bankingtransactionapi.repository.UserRepository;
 import org.slf4j.Logger;
@@ -36,13 +40,16 @@ public class AccountService {
     private final AccountRepository accountRepository;
     private final UserRepository userRepository;
     private final IdempotencyRecordRepository idempotencyRecordRepository;
+    private final AccountTransactionRepository accountTransactionRepository;
 
     public AccountService(AccountRepository accountRepository,
                           UserRepository userRepository,
-                          IdempotencyRecordRepository idempotencyRecordRepository) {
+                          IdempotencyRecordRepository idempotencyRecordRepository,
+                          AccountTransactionRepository accountTransactionRepository) {
         this.accountRepository = accountRepository;
         this.userRepository = userRepository;
         this.idempotencyRecordRepository = idempotencyRecordRepository;
+        this.accountTransactionRepository = accountTransactionRepository;
     }
 
     public AccountResponse createAccount(CreateAccountRequest request, String username) {
@@ -98,6 +105,24 @@ public class AccountService {
         return toResponse(account);
     }
 
+    @Transactional(readOnly = true)
+    public Page<TransactionResponse> getTransactions(Long accountId, int page, int size, String username) {
+        Account account = accountRepository.findById(accountId)
+                .orElseThrow(() -> {
+                    logger.warn("Transaction history lookup failed. Account id not found: {}", accountId);
+                    return new AccountNotFoundException("Account not found with id: " + accountId);
+                });
+
+        checkOwnership(account, username);
+
+        Pageable pageable = PageRequest.of(page, size);
+
+        logger.info("Fetching transaction history. Account id: {}, page: {}, size: {}", accountId, page, size);
+
+        return accountTransactionRepository.findAllByAccountIdOrderByIdDesc(accountId, pageable)
+                .map(this::toTransactionResponse);
+    }
+
     @Transactional
     public AccountResponse deposit(DepositRequest request, String username) {
         Account account = accountRepository.findByIdForUpdate(request.getAccountId())
@@ -115,6 +140,8 @@ public class AccountService {
 
         account.setBalance(account.getBalance().add(request.getAmount()));
         Account savedAccount = accountRepository.save(account);
+
+        recordTransaction(account, TransactionType.DEPOSIT, request.getAmount(), null, username, null);
 
         logger.info("Deposit successful. Account id: {}, amount: {}, new balance: {}",
                 savedAccount.getId(),
@@ -152,6 +179,8 @@ public class AccountService {
 
         account.setBalance(account.getBalance().subtract(request.getAmount()));
         Account savedAccount = accountRepository.save(account);
+
+        recordTransaction(account, TransactionType.WITHDRAW, request.getAmount(), null, username, null);
 
         logger.info("Withdraw successful. Account id: {}, amount: {}, new balance: {}",
                 savedAccount.getId(),
@@ -231,6 +260,9 @@ public class AccountService {
         accountRepository.save(fromAccount);
         accountRepository.save(toAccount);
 
+        recordTransaction(fromAccount, TransactionType.TRANSFER_OUT, request.getAmount(), toAccount.getId(), username, idempotencyKey);
+        recordTransaction(toAccount, TransactionType.TRANSFER_IN, request.getAmount(), fromAccount.getId(), username, idempotencyKey);
+
         String response = "Transfer successful";
         idempotencyRecord.setResponse(response);
 
@@ -242,6 +274,25 @@ public class AccountService {
         );
 
         return response;
+    }
+
+    private void recordTransaction(Account account,
+                                   TransactionType type,
+                                   BigDecimal amount,
+                                   Long counterpartyAccountId,
+                                   String performedBy,
+                                   String idempotencyKey) {
+        AccountTransaction transaction = new AccountTransaction(
+                account,
+                type,
+                amount,
+                account.getBalance(),
+                counterpartyAccountId,
+                performedBy,
+                idempotencyKey
+        );
+
+        accountTransactionRepository.save(transaction);
     }
 
     private Account lockSenderAccount(Long id) {
@@ -267,6 +318,19 @@ public class AccountService {
             logger.warn("Access denied. User: {} tried to access account id: {}", username, account.getId());
             throw new AccountAccessDeniedException("You are not allowed to access this account");
         }
+    }
+
+    private TransactionResponse toTransactionResponse(AccountTransaction transaction) {
+        return new TransactionResponse(
+                transaction.getId(),
+                transaction.getAccount().getId(),
+                transaction.getType(),
+                transaction.getAmount(),
+                transaction.getBalanceAfter(),
+                transaction.getCounterpartyAccountId(),
+                transaction.getPerformedBy(),
+                transaction.getCreatedAt()
+        );
     }
 
     private AccountResponse toResponse(Account account) {
