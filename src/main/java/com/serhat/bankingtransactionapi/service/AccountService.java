@@ -91,7 +91,7 @@ public class AccountService {
 
     @Transactional
     public AccountResponse deposit(DepositRequest request, String username) {
-        Account account = accountRepository.findById(request.getAccountId())
+        Account account = accountRepository.findByIdForUpdate(request.getAccountId())
                 .orElseThrow(() -> {
                     logger.warn("Deposit failed. Account id not found: {}", request.getAccountId());
                     return new AccountNotFoundException("Account not found with id: " + request.getAccountId());
@@ -118,7 +118,7 @@ public class AccountService {
 
     @Transactional
     public AccountResponse withdraw(WithdrawRequest request, String username) {
-        Account account = accountRepository.findById(request.getAccountId())
+        Account account = accountRepository.findByIdForUpdate(request.getAccountId())
                 .orElseThrow(() -> {
                     logger.warn("Withdraw failed. Account id not found: {}", request.getAccountId());
                     return new AccountNotFoundException("Account not found with id: " + request.getAccountId());
@@ -155,20 +155,28 @@ public class AccountService {
 
     @Transactional
     public String transfer(TransferRequest request, String username) {
-        Account fromAccount = accountRepository.findById(request.getFromAccountId())
-                .orElseThrow(() -> {
-                    logger.warn("Transfer failed. Sender account id not found: {}", request.getFromAccountId());
-                    return new AccountNotFoundException("Sender account not found with id: " + request.getFromAccountId());
-                });
+        Long fromId = request.getFromAccountId();
+        Long toId = request.getToAccountId();
+
+        if (fromId.equals(toId)) {
+            logger.warn("Transfer failed. Sender and receiver are the same account: {}", fromId);
+            throw new RuntimeException("Cannot transfer to the same account");
+        }
+
+        // Lock both accounts in ascending id order to prevent deadlocks
+        Account fromAccount;
+        Account toAccount;
+
+        if (fromId < toId) {
+            fromAccount = lockSenderAccount(fromId);
+            toAccount = lockReceiverAccount(toId);
+        } else {
+            toAccount = lockReceiverAccount(toId);
+            fromAccount = lockSenderAccount(fromId);
+        }
 
         // Only the sender account must belong to the user; money can be sent to anyone's account
         checkOwnership(fromAccount, username);
-
-        Account toAccount = accountRepository.findById(request.getToAccountId())
-                .orElseThrow(() -> {
-                    logger.warn("Transfer failed. Receiver account id not found: {}", request.getToAccountId());
-                    return new AccountNotFoundException("Receiver account not found with id: " + request.getToAccountId());
-                });
 
         if (request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             logger.warn("Transfer failed. Invalid amount: {}", request.getAmount());
@@ -198,6 +206,22 @@ public class AccountService {
         );
 
         return "Transfer successful";
+    }
+
+    private Account lockSenderAccount(Long id) {
+        return accountRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> {
+                    logger.warn("Transfer failed. Sender account id not found: {}", id);
+                    return new AccountNotFoundException("Sender account not found with id: " + id);
+                });
+    }
+
+    private Account lockReceiverAccount(Long id) {
+        return accountRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> {
+                    logger.warn("Transfer failed. Receiver account id not found: {}", id);
+                    return new AccountNotFoundException("Receiver account not found with id: " + id);
+                });
     }
 
     private void checkOwnership(Account account, String username) {
