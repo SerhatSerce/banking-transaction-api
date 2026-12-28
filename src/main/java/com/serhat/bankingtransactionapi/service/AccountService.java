@@ -13,6 +13,7 @@ import com.serhat.bankingtransactionapi.entity.TransactionType;
 import com.serhat.bankingtransactionapi.entity.User;
 import com.serhat.bankingtransactionapi.exception.AccountAccessDeniedException;
 import com.serhat.bankingtransactionapi.exception.AccountNotFoundException;
+import com.serhat.bankingtransactionapi.exception.BadRequestException;
 import com.serhat.bankingtransactionapi.exception.DuplicateAccountNumberException;
 import com.serhat.bankingtransactionapi.exception.DuplicateRequestException;
 import com.serhat.bankingtransactionapi.exception.InsufficientBalanceException;
@@ -62,7 +63,7 @@ public class AccountService {
         }
 
         User owner = userRepository.findByUsername(username)
-                .orElseThrow(() -> new RuntimeException("User not found: " + username));
+                .orElseThrow(() -> new BadRequestException("User not found: " + username));
 
         Account account = new Account();
         account.setOwner(owner);
@@ -135,7 +136,7 @@ public class AccountService {
 
         if (request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             logger.warn("Deposit failed. Invalid amount: {}", request.getAmount());
-            throw new RuntimeException("Deposit amount must be greater than zero");
+            throw new BadRequestException("Deposit amount must be greater than zero");
         }
 
         account.setBalance(account.getBalance().add(request.getAmount()));
@@ -164,7 +165,7 @@ public class AccountService {
 
         if (request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             logger.warn("Withdraw failed. Invalid amount: {}", request.getAmount());
-            throw new RuntimeException("Withdraw amount must be greater than zero");
+            throw new BadRequestException("Withdraw amount must be greater than zero");
         }
 
         if (account.getBalance().compareTo(request.getAmount()) < 0) {
@@ -194,7 +195,7 @@ public class AccountService {
     @Transactional
     public String transfer(TransferRequest request, String username, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
-            throw new RuntimeException("Idempotency-Key header is required");
+            throw new BadRequestException("Idempotency-Key header is required");
         }
 
         // Same key used before by this user -> do not transfer again, return the first response
@@ -211,7 +212,7 @@ public class AccountService {
 
         if (fromId.equals(toId)) {
             logger.warn("Transfer failed. Sender and receiver are the same account: {}", fromId);
-            throw new RuntimeException("Cannot transfer to the same account");
+            throw new BadRequestException("Cannot transfer to the same account");
         }
 
         // Claim the key before moving any money.
@@ -241,7 +242,7 @@ public class AccountService {
 
         if (request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             logger.warn("Transfer failed. Invalid amount: {}", request.getAmount());
-            throw new RuntimeException("Transfer amount must be greater than zero");
+            throw new BadRequestException("Transfer amount must be greater than zero");
         }
 
         if (fromAccount.getBalance().compareTo(request.getAmount()) < 0) {
