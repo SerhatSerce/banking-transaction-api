@@ -31,7 +31,7 @@ Every change must keep `./mvnw test` green. CI (`.github/workflows/ci.yml`) runs
 4. **Idempotency:** `POST /accounts/transfer` requires an `Idempotency-Key` header. The key is claimed with `saveAndFlush` *before* any money moves; a repeated key returns the stored response instead of transferring again.
 5. **Audit log:** every money movement writes an `AccountTransaction` row in the same transaction. `AccountTransaction` is append-only (`@Immutable`, no setters) — never update or delete it.
 6. **Money type:** use `BigDecimal` for amounts, never `double`/`float`. Compare with `compareTo`, not `equals`.
-7. **API responses:** return DTOs, never entities. Map new exceptions in `GlobalExceptionHandler` (403 access denied, 404 not found, 409 duplicate request, 400 validation/business errors).
+7. **API responses:** return DTOs, never entities. Map new exceptions in `GlobalExceptionHandler` (400 validation/business errors via `BadRequestException`, 401 invalid credentials, 403 access denied, 404 not found, 409 duplicate request). Never throw a plain `RuntimeException` on purpose: unexpected `RuntimeException`s are returned as 500 with a generic message.
 
 ## Tests
 

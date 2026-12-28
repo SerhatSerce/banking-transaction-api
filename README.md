@@ -133,7 +133,9 @@ Errors are returned in a consistent format:
 }
 ```
 
-Custom exceptions: `AccountNotFoundException` (404), `AccountAccessDeniedException` (403), `DuplicateRequestException` (409), `DuplicateAccountNumberException` (400), `InsufficientBalanceException` (400).
+Custom exceptions: `BadRequestException` (400), `InsufficientBalanceException` (400), `DuplicateAccountNumberException` (400), `InvalidCredentialsException` (401), `AccountAccessDeniedException` (403), `AccountNotFoundException` (404), `DuplicateRequestException` (409).
+
+Failed logins return the same 401 message (`Invalid username or password`) for an unknown user and a wrong password, so usernames cannot be discovered. Database constraint errors return 409 without database details. Any unexpected error returns 500 with a generic message; the details are written to the server log only.
 
 ## Testing
 
