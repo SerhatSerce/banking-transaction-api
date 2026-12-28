@@ -10,6 +10,7 @@ import com.serhat.bankingtransactionapi.service.AccountService;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -25,6 +26,7 @@ public class AccountController {
 
     @Operation(summary = "Create a new bank account")
     @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
     public AccountResponse createAccount(@Valid @RequestBody CreateAccountRequest request,
                                          Authentication authentication) {
         return accountService.createAccount(request, authentication.getName());

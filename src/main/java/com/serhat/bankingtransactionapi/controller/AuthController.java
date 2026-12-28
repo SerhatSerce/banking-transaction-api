@@ -4,6 +4,7 @@ import com.serhat.bankingtransactionapi.dto.LoginRequest;
 import com.serhat.bankingtransactionapi.dto.RegisterRequest;
 import com.serhat.bankingtransactionapi.service.AuthService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -17,6 +18,7 @@ public class AuthController {
     }
 
     @PostMapping("/register")
+    @ResponseStatus(HttpStatus.CREATED)
     public String register(@Valid @RequestBody RegisterRequest request) {
         return authService.register(request);
     }
